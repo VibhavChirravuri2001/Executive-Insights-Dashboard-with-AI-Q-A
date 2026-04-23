@@ -307,7 +307,7 @@ export function Dashboard() {
         confidence: 0.86,
         sql_template:
           "SELECT region, segment, product, SUM(bookings) FROM mv_loyalty_weekly_metrics WHERE week_start BETWEEN :start_date AND :end_date GROUP BY region, segment, product;",
-        rows: fallbackBreakdown,
+        rows: fallbackBreakdown.map((row) => ({ ...row })),
         guardrails: [
           "Questions are routed to approved analytics intents.",
           "Queries are SELECT-only and parameterized.",

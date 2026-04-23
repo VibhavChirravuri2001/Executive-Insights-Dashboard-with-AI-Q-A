@@ -5,7 +5,16 @@ from datetime import date, timedelta
 from statistics import mean
 
 from app.data import SEED_ROWS
-from app.models import BreakdownRow, DashboardFilters, DimensionName, KPI, MetricName, TrendPoint
+from app.models import (
+    Anomaly,
+    BreakdownRow,
+    ChartExplanation,
+    DashboardFilters,
+    DimensionName,
+    KPI,
+    MetricName,
+    TrendPoint,
+)
 
 METRIC_LABELS: dict[MetricName, str] = {
     "active_members": "Active members",
@@ -202,3 +211,111 @@ def largest_decline(metric: MetricName, dimension: DimensionName, filters: Dashb
 def top_positive_driver(metric: MetricName, dimension: DimensionName, filters: DashboardFilters) -> BreakdownRow | None:
     rows = breakdown(metric, dimension, filters)
     return rows[-1] if rows else None
+
+
+def anomalies(filters: DashboardFilters | None = None) -> list[Anomaly]:
+    watched: list[tuple[MetricName, DimensionName]] = [
+        ("bookings", "region"),
+        ("conversion_rate", "region"),
+        ("benefit_usage", "segment"),
+        ("churn_risk", "segment"),
+        ("partner_contribution", "product"),
+    ]
+    findings: list[Anomaly] = []
+
+    for metric, dimension in watched:
+        for row in breakdown(metric, dimension, filters):
+            impact = anomaly_impact(metric, row.delta_percent)
+            if abs(row.delta_percent) < 4.5:
+                continue
+            findings.append(
+                Anomaly(
+                    metric=metric,
+                    dimension=dimension,
+                    segment=row.dimension,
+                    delta_percent=row.delta_percent,
+                    severity=severity(abs(row.delta_percent)),
+                    narrative=anomaly_narrative(metric, row, impact),
+                    recommended_action=recommended_action(metric, row.dimension, impact),
+                )
+            )
+
+    return sorted(findings, key=lambda item: severity_rank(item.severity), reverse=True)[:6]
+
+
+def explain_chart(
+    metric: MetricName,
+    dimension: DimensionName,
+    filters: DashboardFilters | None = None,
+) -> ChartExplanation:
+    trend_points = trend(metric, filters)
+    drivers = breakdown(metric, dimension, filters)[:4]
+    latest = trend_points[-1] if trend_points else None
+    total_delta = delta_percent(latest.value, latest.previous_value) if latest else 0
+    weakest = drivers[0] if drivers else None
+    strongest = drivers[-1] if drivers else None
+
+    headline = f"{METRIC_LABELS[metric]} is {direction(total_delta)} {abs(total_delta)}% in the latest week."
+    explanation = (
+        f"The chart shows {METRIC_LABELS[metric].lower()} versus the comparison period. "
+        f"{weakest.dimension if weakest else 'The weakest cohort'} is the largest drag at "
+        f"{weakest.delta_percent if weakest else 0}%, while "
+        f"{strongest.dimension if strongest else 'the strongest cohort'} is contributing "
+        f"{strongest.delta_percent if strongest else 0}%."
+    )
+
+    return ChartExplanation(
+        metric=metric,
+        dimension=dimension,
+        headline=headline,
+        explanation=explanation,
+        drivers=drivers,
+        recommended_actions=[
+            recommended_action(metric, weakest.dimension, "negative") if weakest else "Review the weakest cohort.",
+            "Compare the same cut by product and segment before changing offers.",
+            "Turn the explanation into a saved view for the weekly business review.",
+        ],
+    )
+
+
+def severity(delta_abs: float) -> str:
+    if delta_abs >= 12:
+        return "high"
+    if delta_abs >= 7:
+        return "medium"
+    return "low"
+
+
+def severity_rank(value: str) -> int:
+    return {"low": 1, "medium": 2, "high": 3}[value]
+
+
+def anomaly_impact(metric: MetricName, delta: float) -> str:
+    if metric == "churn_risk":
+        return "negative" if delta > 0 else "positive"
+    return "negative" if delta < 0 else "positive"
+
+
+def anomaly_narrative(metric: MetricName, row: BreakdownRow, impact: str) -> str:
+    movement = "increased" if row.delta_percent > 0 else "declined"
+    consequence = "risk" if impact == "negative" else "opportunity"
+    return (
+        f"{METRIC_LABELS[metric]} {movement} {abs(row.delta_percent)}% for {row.dimension}, "
+        f"creating a {consequence} versus the previous period."
+    )
+
+
+def recommended_action(metric: MetricName, segment: str, impact: str = "negative") -> str:
+    if metric == "conversion_rate":
+        return f"Review {segment} funnel steps, fare competitiveness, and redemption error rates."
+    if metric == "bookings":
+        return f"Pair {segment} demand recovery offers with channel and schedule diagnostics."
+    if metric == "benefit_usage":
+        return f"Trigger benefit education and elite-service nudges for {segment} members."
+    if metric == "churn_risk":
+        return f"Prioritize retention outreach for {segment} members with low recent engagement."
+    if metric == "partner_contribution":
+        if impact == "positive":
+            return f"Expand co-funded placements where {segment} is outperforming."
+        return f"Audit partner offer availability and placement for {segment}."
+    return f"Investigate {segment} movement before the next leadership review."

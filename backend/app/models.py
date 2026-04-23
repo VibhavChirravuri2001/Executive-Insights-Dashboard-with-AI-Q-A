@@ -86,6 +86,36 @@ class ExecutiveSummary(BaseModel):
     recommended_actions: list[str]
 
 
+class Anomaly(BaseModel):
+    metric: MetricName
+    dimension: DimensionName
+    segment: str
+    delta_percent: float
+    severity: Literal["low", "medium", "high"]
+    narrative: str
+    recommended_action: str
+
+
+class ChartExplanation(BaseModel):
+    metric: MetricName
+    dimension: DimensionName
+    headline: str
+    explanation: str
+    drivers: list[BreakdownRow]
+    recommended_actions: list[str]
+
+
+class WeeklyBrief(BaseModel):
+    title: str
+    period_start: date
+    period_end: date
+    narrative: str
+    wins: list[str]
+    risks: list[str]
+    recommended_actions: list[str]
+    anomalies: list[Anomaly]
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     filters: DashboardFilters = Field(default_factory=DashboardFilters)

@@ -1,5 +1,5 @@
-from app.models import DashboardFilters, ExecutiveSummary
-from app.services.analytics import breakdown, kpis, largest_decline, top_positive_driver
+from app.models import DashboardFilters, ExecutiveSummary, WeeklyBrief
+from app.services.analytics import anomalies, breakdown, default_filters, kpis, largest_decline, top_positive_driver
 
 
 def build_summary(filters: DashboardFilters | None = None) -> ExecutiveSummary:
@@ -40,4 +40,24 @@ def build_summary(filters: DashboardFilters | None = None) -> ExecutiveSummary:
             "Review EMEA and Latin America conversion paths for redemption friction and fare competitiveness.",
             "Use partner-funded offers to protect loyalty revenue while bookings recover.",
         ],
+    )
+
+
+def build_weekly_brief(filters: DashboardFilters | None = None) -> WeeklyBrief:
+    effective = default_filters(filters)
+    summary = build_summary(effective)
+    findings = anomalies(effective)
+    scorecard = kpis(effective)
+    wins = [item.executive_note for item in scorecard if item.direction == "up"][:3]
+    risks = summary.risks + [item.narrative for item in findings if item.severity != "low"][:2]
+
+    return WeeklyBrief(
+        title="Weekly Loyalty Performance Brief",
+        period_start=effective.start_date,
+        period_end=effective.end_date,
+        narrative=summary.headline,
+        wins=wins or summary.highlights[:2],
+        risks=risks[:4],
+        recommended_actions=summary.recommended_actions,
+        anomalies=findings,
     )

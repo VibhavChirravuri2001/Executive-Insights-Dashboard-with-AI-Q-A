@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import datetime
+from datetime import UTC, datetime
 
 from app.models import DashboardFilters, MetricName
 from app.services.analytics import trend
@@ -26,7 +26,7 @@ def board_summary_text(filters: DashboardFilters | None = None) -> str:
     summary = build_summary(filters)
     sections = [
         "Loyalty Performance Board Summary",
-        f"Generated: {datetime.utcnow().isoformat(timespec='seconds')}Z",
+        f"Generated: {datetime.now(UTC).isoformat(timespec='seconds')}",
         "",
         f"Headline: {summary.headline}",
         "",

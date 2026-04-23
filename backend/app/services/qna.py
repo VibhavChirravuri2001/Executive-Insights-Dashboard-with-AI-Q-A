@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.models import AskRequest, AskResponse, DashboardFilters
 from app.services.analytics import breakdown, kpis, largest_decline, trend
 from app.services.auth import ROLE_DIMENSIONS, ROLE_METRICS
+from app.services.sql_guard import validate_select_template
 
 GUARDRAILS = [
     "Questions are routed to approved analytics intents.",
@@ -123,13 +124,15 @@ def answer_question(request: AskRequest) -> AskResponse:
         )
         chart = {"type": "scorecard", "metric": "mixed", "dimension": "kpi"}
 
+    sql_template = validate_select_template(INTENT_SQL[intent])
+
     return AskResponse(
         question=request.question,
         intent=intent,
         answer=answer,
         confidence=confidence_for_intent(intent),
         filters=filters,
-        sql_template=INTENT_SQL[intent],
+        sql_template=sql_template,
         rows=rows,
         chart=chart,
         guardrails=GUARDRAILS,

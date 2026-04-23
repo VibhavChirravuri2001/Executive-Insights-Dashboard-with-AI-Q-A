@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   BarChart3,
   Bookmark,
   Bot,
@@ -21,8 +22,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -80,6 +79,36 @@ type Summary = {
   highlights: string[];
   risks: string[];
   recommended_actions: string[];
+};
+
+type Anomaly = {
+  metric: Metric;
+  dimension: "region" | "product" | "segment" | "tier";
+  segment: string;
+  delta_percent: number;
+  severity: "low" | "medium" | "high";
+  narrative: string;
+  recommended_action: string;
+};
+
+type ChartExplanation = {
+  metric: Metric;
+  dimension: "region" | "product" | "segment" | "tier";
+  headline: string;
+  explanation: string;
+  drivers: BreakdownRow[];
+  recommended_actions: string[];
+};
+
+type WeeklyBrief = {
+  title: string;
+  period_start: string;
+  period_end: string;
+  narrative: string;
+  wins: string[];
+  risks: string[];
+  recommended_actions: string[];
+  anomalies: Anomaly[];
 };
 
 type AskResponse = {
@@ -228,6 +257,51 @@ const fallbackSummary: Summary = {
   ]
 };
 
+const fallbackAnomalies: Anomaly[] = [
+  {
+    metric: "conversion_rate",
+    dimension: "region",
+    segment: "Latin America",
+    delta_percent: -9.01,
+    severity: "medium",
+    narrative: "Conversion rate declined 9.01% for Latin America, creating a risk versus the previous period.",
+    recommended_action: "Review Latin America funnel steps, fare competitiveness, and redemption error rates."
+  },
+  {
+    metric: "bookings",
+    dimension: "region",
+    segment: "EMEA",
+    delta_percent: -6.4,
+    severity: "low",
+    narrative: "Loyalty bookings declined 6.4% for EMEA, creating a risk versus the previous period.",
+    recommended_action: "Pair EMEA demand recovery offers with channel and schedule diagnostics."
+  }
+];
+
+const fallbackWeeklyBrief: WeeklyBrief = {
+  title: "Weekly Loyalty Performance Brief",
+  period_start: defaultFilters.start_date,
+  period_end: defaultFilters.end_date,
+  narrative: fallbackSummary.headline,
+  wins: fallbackSummary.highlights,
+  risks: fallbackSummary.risks,
+  recommended_actions: fallbackSummary.recommended_actions,
+  anomalies: fallbackAnomalies
+};
+
+const fallbackExplanation: ChartExplanation = {
+  metric: "loyalty_revenue",
+  dimension: "region",
+  headline: "Loyalty revenue is up 3.9% in the latest week.",
+  explanation:
+    "The chart shows loyalty revenue versus the comparison period. EMEA is the largest drag, while Americas is contributing the strongest upside.",
+  drivers: fallbackBreakdown,
+  recommended_actions: [
+    "Review the weakest cohort before changing offers.",
+    "Compare the same cut by product and segment before the weekly business review."
+  ]
+};
+
 const roleLabels: Record<Role, string> = {
   executive: "Executive",
   analyst: "Analyst",
@@ -242,6 +316,13 @@ const metricOptions: Array<{ label: string; value: Metric }> = [
   { label: "Churn risk", value: "churn_risk" }
 ];
 
+const partnerMetricOptions = new Set<Metric>([
+  "points_redeemed",
+  "partner_contribution",
+  "benefit_usage",
+  "conversion_rate"
+]);
+
 export function Dashboard() {
   const [role, setRole] = useState<Role>("executive");
   const [filters, setFilters] = useState<Filters>(defaultFilters);
@@ -250,6 +331,9 @@ export function Dashboard() {
   const [trend, setTrend] = useState<TrendPoint[]>(fallbackTrend);
   const [breakdown, setBreakdown] = useState<BreakdownRow[]>(fallbackBreakdown);
   const [summary, setSummary] = useState<Summary>(fallbackSummary);
+  const [anomalies, setAnomalies] = useState<Anomaly[]>(fallbackAnomalies);
+  const [weeklyBrief, setWeeklyBrief] = useState<WeeklyBrief>(fallbackWeeklyBrief);
+  const [chartExplanation, setChartExplanation] = useState<ChartExplanation | null>(null);
   const [question, setQuestion] = useState("Why did bookings drop last week?");
   const [answer, setAnswer] = useState<AskResponse | null>(null);
   const [savedViews, setSavedViews] = useState<SavedView[]>([]);
@@ -258,20 +342,32 @@ export function Dashboard() {
   const query = useMemo(() => buildQuery(filters), [filters]);
 
   useEffect(() => {
+    if (role === "partner" && !partnerMetricOptions.has(selectedMetric)) {
+      setSelectedMetric("partner_contribution");
+    }
+  }, [role, selectedMetric]);
+
+  useEffect(() => {
     const headers = { "x-user-role": role };
 
     Promise.all([
       api<KPI[]>(`/api/kpis?${query}`, headers),
       api<TrendPoint[]>(`/api/trends/${selectedMetric}?${query}`, headers),
       api<BreakdownRow[]>(`/api/breakdowns/conversion_rate?dimension=region&${query}`, headers),
-      api<Summary>(`/api/summary?${query}`, headers),
+      role === "partner" ? Promise.resolve(fallbackSummary) : api<Summary>(`/api/summary?${query}`, headers),
+      api<Anomaly[]>(`/api/anomalies?${query}`, headers),
+      role === "partner"
+        ? Promise.resolve(fallbackWeeklyBrief)
+        : api<WeeklyBrief>(`/api/briefs/weekly?${query}`, headers),
       api<SavedView[]>("/api/saved-views", headers)
     ])
-      .then(([kpiData, trendData, breakdownData, summaryData, views]) => {
+      .then(([kpiData, trendData, breakdownData, summaryData, anomalyData, briefData, views]) => {
         setKpis(kpiData);
         setTrend(trendData);
         setBreakdown(breakdownData);
         setSummary(summaryData);
+        setAnomalies(anomalyData);
+        setWeeklyBrief(briefData);
         setSavedViews(views);
         setApiState("live");
       })
@@ -315,6 +411,21 @@ export function Dashboard() {
         ],
         chart: { type: "bar", metric: "bookings", dimension: "region" }
       });
+      setApiState("fallback");
+    }
+  }
+
+  async function explainSelectedChart() {
+    const headers = { "x-user-role": role };
+    try {
+      const response = await api<ChartExplanation>(
+        `/api/explain/${selectedMetric}?dimension=region&${query}`,
+        headers
+      );
+      setChartExplanation(response);
+      setApiState("live");
+    } catch {
+      setChartExplanation({ ...fallbackExplanation, metric: selectedMetric });
       setApiState("fallback");
     }
   }
@@ -460,17 +571,22 @@ export function Dashboard() {
               <p>Trend</p>
               <h2>{metricOptions.find((item) => item.value === selectedMetric)?.label}</h2>
             </div>
-            <select
-              value={selectedMetric}
-              onChange={(event) => setSelectedMetric(event.target.value as Metric)}
-              aria-label="Metric"
-            >
-              {metricOptions.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
+            <div className="chart-tools">
+              <select
+                value={selectedMetric}
+                onChange={(event) => setSelectedMetric(event.target.value as Metric)}
+                aria-label="Metric"
+              >
+                {metricOptions.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={explainSelectedChart} title="Explain chart">
+                <Sparkles size={17} />
+              </button>
+            </div>
           </div>
           <div className="chart-frame">
             <ResponsiveContainer width="100%" height="100%">
@@ -484,6 +600,12 @@ export function Dashboard() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
+          {chartExplanation ? (
+            <div className="explanation-box">
+              <strong>{chartExplanation.headline}</strong>
+              <p>{chartExplanation.explanation}</p>
+            </div>
+          ) : null}
         </div>
 
         <div className="chart-panel">
@@ -504,6 +626,57 @@ export function Dashboard() {
                 <Bar dataKey="value" fill="#bf6f45" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+
+      <section className="insight-grid">
+        <div className="anomaly-panel">
+          <div className="panel-heading">
+            <div>
+              <p>Root cause</p>
+              <h2>Anomaly watchlist</h2>
+            </div>
+            <AlertTriangle size={22} />
+          </div>
+          <div className="anomaly-list">
+            {anomalies.slice(0, 3).map((item) => (
+              <article key={`${item.metric}-${item.dimension}-${item.segment}`}>
+                <span className={`severity ${item.severity}`}>{item.severity}</span>
+                <strong>{item.segment}</strong>
+                <p>{item.narrative}</p>
+                <small>{item.recommended_action}</small>
+              </article>
+            ))}
+          </div>
+        </div>
+
+        <div className="brief-panel">
+          <div className="panel-heading">
+            <div>
+              <p>Auto brief</p>
+              <h2>{weeklyBrief.title}</h2>
+            </div>
+            <FileText size={22} />
+          </div>
+          <p className="summary-headline">{weeklyBrief.narrative}</p>
+          <div className="brief-columns">
+            <div>
+              <strong>Wins</strong>
+              <ul>
+                {weeklyBrief.wins.slice(0, 2).map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <strong>Risks</strong>
+              <ul>
+                {weeklyBrief.risks.slice(0, 2).map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
           </div>
         </div>
       </section>

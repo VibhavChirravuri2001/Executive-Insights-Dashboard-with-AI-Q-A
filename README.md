@@ -66,3 +66,17 @@ npm run dev
 ```
 
 The frontend expects `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000` unless configured otherwise.
+
+## Quality Gates
+
+```bash
+cd backend
+pytest tests
+
+cd ../frontend
+npm install
+npm run typecheck
+npm run build
+```
+
+CI runs backend tests and frontend typecheck/build on pushes and pull requests to `main`.
